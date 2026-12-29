@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NeuroRecover Dashboard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f7fa; color: #172033; }
+    main { max-width: 820px; margin: 0 auto; padding: 28px; }
+    .card { background: #fff; border: 1px solid #dbe3ee; border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+    .score { font-size: 56px; font-weight: 700; line-height: 1.1; }
+    .badge { display: inline-block; padding: 6px 12px; border-radius: 999px; background: #e0f2fe; font-weight: 600; margin-right: 8px; }
+    .muted { color: #64748b; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>NeuroRecover Dashboard</h1>
+    <div class="card">
+      <div class="muted">Motor Recovery Index (50 = baseline)</div>
+      <div class="score" id="mri">--</div>
+      <div style="margin-top:10px;">
+        <span class="badge" id="dayStatus">Loading...</span>
+        <span class="badge" id="trend"></span>
+      </div>
+      <p class="muted" id="meta"></p>
+    </div>
+
+    <div class="card">
+      <h2>Top 3 Contributing Factors</h2>
+      <ul id="factors"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Session History</h2>
+      <table>
+        <thead><tr><th>Session</th><th>MRI</th></tr></thead>
+        <tbody id="history"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    fetch("/api/summary")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.ready) {
+          document.getElementById("dayStatus").textContent = d.message;
+          return;
+        }
+        document.getElementById("mri").textContent = d.mri;
+        document.getElementById("dayStatus").textContent = "Day status: " + d.day_status;
+        document.getElementById("trend").textContent = `Trend: ${d.trend_label} (${d.slope_per_week}/wk)`;
+        document.getElementById("meta").textContent = `User: ${d.user_id} · Latest: ${d.session_id} · Baseline: ${d.baseline_ready ? "Ready" : "Needs 5 sessions"}`;
+
+        const ul = document.getElementById("factors");
+        d.top_factors.forEach((f) => {
+          const li = document.createElement("li");
+          li.textContent = `${f.text} (z = ${f.z})`;
+          ul.appendChild(li);
+        });
+
+        const tbody = document.getElementById("history");
+        d.history.forEach((h) => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${h.session_id}</td><td>${h.mri}</td>`;
+          tbody.appendChild(tr);
+        });
+      });
+  </script>
+</body>
+</html>

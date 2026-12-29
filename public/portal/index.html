@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroRecover | Combined Dashboard</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; background: #f3f6fb; color: #172033; }
+    header { padding: 18px 24px 12px; background: #fff; border-bottom: 1px solid #dbe3ee; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    header p { margin: 0; color: #526078; line-height: 1.5; }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 24px; background: #fff; }
+    nav button { border: 0; border-radius: 8px; padding: 10px 14px; background: #e8edf5; color: #172033; font: inherit; font-weight: 700; cursor: pointer; }
+    nav button[aria-selected="true"] { background: #1d4ed8; color: #fff; }
+    nav button:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+    main { padding: 0 16px 16px; }
+    .panel { background: #fff; border: 1px solid #dbe3ee; border-radius: 12px; overflow: hidden; }
+    .panel[hidden] { display: none; }
+    iframe { display: block; width: 100%; height: calc(100vh - 166px); min-height: 560px; border: 0; }
+    @media (max-width: 600px) {
+      header { padding: 16px; }
+      nav { padding: 12px 16px; }
+      main { padding: 0 8px 8px; }
+      iframe { height: calc(100vh - 190px); min-height: 500px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>NeuroRecover</h1>
+    <p>One workspace for keystroke assessment, mouse exercises, and recovery results.</p>
+  </header>
+  <nav role="tablist" aria-label="NeuroRecover modules">
+    <button id="motor-tab" type="button" role="tab" aria-selected="true" aria-controls="motor-panel" data-target="motor-panel">Motor Monitor</button>
+    <button id="exercise-tab" type="button" role="tab" aria-selected="false" aria-controls="exercise-panel" data-target="exercise-panel" tabindex="-1">Neuro Exercise</button>
+    <button id="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="dashboard-panel" data-target="dashboard-panel" tabindex="-1">Neuro Dashboard</button>
+  </nav>
+  <main>
+    <section id="motor-panel" class="panel" role="tabpanel" aria-labelledby="motor-tab">
+      <iframe title="Motor Monitor keystroke assessment" src="/motor/"></iframe>
+    </section>
+    <section id="exercise-panel" class="panel" role="tabpanel" aria-labelledby="exercise-tab" hidden>
+      <iframe title="NeuroRecover mouse exercise" data-src="/neuro/"></iframe>
+    </section>
+    <section id="dashboard-panel" class="panel" role="tabpanel" aria-labelledby="dashboard-tab" hidden>
+      <iframe title="NeuroRecover results dashboard" data-src="/neuro/dashboard"></iframe>
+    </section>
+  </main>
+  <script>
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+
+    function activateTab(tab, moveFocus) {
+      tabs.forEach((item) => {
+        const selected = item === tab;
+        item.setAttribute("aria-selected", String(selected));
+        item.tabIndex = selected ? 0 : -1;
+        document.getElementById(item.dataset.target).hidden = !selected;
+      });
+
+      const panel = document.getElementById(tab.dataset.target);
+      const frame = panel.querySelector("iframe");
+      if (frame.dataset.src) {
+        frame.src = frame.dataset.src;
+        delete frame.dataset.src;
+      }
+      if (moveFocus) tab.focus();
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => activateTab(tab, false));
+      tab.addEventListener("keydown", (event) => {
+        let nextIndex = index;
+        if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") nextIndex = 0;
+        else if (event.key === "End") nextIndex = tabs.length - 1;
+        else return;
+
+        event.preventDefault();
+        activateTab(tabs[nextIndex], true);
+      });
+    });
+  </script>
+</body>
+</html>

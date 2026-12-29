@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motor Monitor</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8}
+*{box-sizing:border-box}
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:16px 24px;border-bottom:1px solid #334155}
+h1{margin:0;font-size:20px}
+h2{margin:0 0 10px;font-size:16px}
+.banner{background:#422006;color:#fde68a;padding:8px 24px;font-size:13px}
+main{max-width:1000px;margin:0 auto;padding:20px;display:grid;gap:16px}
+.card{background:var(--card);border-radius:12px;padding:16px}
+.exs{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.ex{background:#0f172a;border:2px solid #334155;color:var(--text);border-radius:10px;padding:12px;text-align:left;cursor:pointer;font-size:14px}
+.ex.sel{border-color:var(--accent)}
+.ex small{display:block;color:var(--muted);margin-top:4px}
+.btn{background:#22c55e;color:#052e16;border:0;border-radius:8px;padding:10px 20px;font-weight:700;cursor:pointer;font-size:15px}
+.btn2{background:#334155;color:var(--text);border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+#sentence{font-size:26px;margin:14px 0;padding:14px;background:#0f172a;border-radius:10px;font-family:Consolas,monospace}
+textarea{width:100%;height:70px;font-size:20px;border-radius:8px;border:2px solid #334155;background:#0f172a;color:var(--text);padding:10px;font-family:Consolas,monospace}
+textarea:disabled{opacity:.5}
+#warn{color:#fbbf24;min-height:20px;margin-top:6px;font-size:14px}
+#prog,.muted{color:var(--muted);font-size:14px}
+.badge{display:inline-block;padding:4px 12px;border-radius:20px;font-weight:700;color:#0f172a}
+#big{font-size:46px;font-weight:700}
+canvas{width:100%;background:#0f172a;border-radius:10px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:middle}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid #334155;text-align:left}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<header><h1>Motor Monitor - keystroke module</h1></header>
+<div class="banner">Research prototype. Not a medical device and not clinically validated. Do not use it to diagnose or to make treatment decisions.</div>
+<main>
+  <div class="card"><h2>1. Choose an exercise</h2><div class="exs" id="exs"></div></div>
+
+  <div class="card">
+    <h2>2. Record a session</h2>
+    <div class="muted" id="task"></div>
+    <br><button class="btn" onclick="start()">Start</button>
+    <div id="sentence">Press Start</div>
+    <textarea id="box" disabled placeholder="Type here, press Enter after each sentence. Do not correct mistakes, keep going."></textarea>
+    <div id="warn"></div>
+    <div id="prog"></div>
+  </div>
+
+  <div class="card" id="result" style="display:none"></div>
+
+  <div class="card">
+    <h2>3. Progress - <span id="exname"></span></h2>
+    <div class="muted" id="bcount"></div><br>
+    <canvas id="graph" width="1000" height="360"></canvas>
+    <div class="legend">
+      <span><span class="dot" style="background:#38bdf8"></span>start (reference)</span>
+      <span><span class="dot" style="background:#94a3b8"></span>normal</span>
+      <span><span class="dot" style="background:#ef4444"></span>declined</span>
+      <span><span class="dot" style="background:#22c55e"></span>improved</span>
+      <span>Hollow dot = provisional (fewer than 3 earlier sessions)</span>
+    </div>
+    <br><table id="tbl"></table>
+    <br><a id="csv" href="#">Download CSV</a> &nbsp; <button class="btn2" onclick="resetEx()">Reset this exercise</button>
+  </div>
+
+  <div class="card">
+    <h2>4. Overall progress (all exercises combined)</h2>
+    <div class="muted" id="ovtext"></div><br>
+    <canvas id="graph2" width="1000" height="360"></canvas>
+    <div class="legend">
+      <span><span class="dot" style="background:#38bdf8"></span>both hands</span>
+      <span><span class="dot" style="background:#f59e0b"></span>left</span>
+      <span><span class="dot" style="background:#22c55e"></span>right</span>
+      <span><span class="dot" style="background:#a78bfa"></span>endurance</span>
+      <span>Red ring = declined. White line = smoothed overall trend.</span>
+    </div>
+  </div>
+</main>
+
+<script>
+const LEFT=new Set("qwertasdfgzxcvb"), RIGHT=new Set("yuiophjklnm");
+const COL={"baseline":"#38bdf8","normal":"#94a3b8","declined":"#ef4444","improved":"#22c55e"};
+const EXCOL={both:"#38bdf8",left:"#f59e0b",right:"#22c55e",fatigue:"#a78bfa"};
+const $=id=>document.getElementById(id);
+let EXS=[],cur=null,running=false,rep=0,keys=[],down={},viol=0,shiftTotal=0,newRep=true;
+
+async function init(){
+  EXS=await (await fetch("/api/exercises")).json();
+  $("exs").innerHTML=EXS.map(e=>`<button class="ex" id="ex_${e.id}" onclick="pick('${e.id}')"><b>${e.name}</b><small>${e.desc}</small></button>`).join("");
+  pick(EXS[0].id,true);
+}
+function resetRun(){running=false;rep=0;keys=[];down={};viol=0;shiftTotal=0;newRep=true;
+  $("box").value="";$("box").disabled=true;$("prog").textContent="";$("warn").textContent="";}
+function pick(id,force){
+  if(running && !force && !confirm("Abandon the current session?")) return;
+  resetRun();
+  cur=EXS.find(e=>e.id===id);
+  document.querySelectorAll(".ex").forEach(b=>b.classList.remove("sel"));
+  $("ex_"+id).classList.add("sel");
+  $("task").textContent=cur.desc+" ("+cur.reps+" sentences per session)";
+  $("exname").textContent=cur.name;
+  $("sentence").textContent="Press Start";
+  $("result").style.display="none";
+  $("csv").href="/api/export/"+id+".csv";
+  loadHistory();
+}
+function start(){resetRun();running=true;$("box").disabled=false;$("box").focus();showSentence();$("result").style.display="none";}
+function showSentence(){
+  $("sentence").textContent=cur.sentences[rep%cur.sentences.length];
+  $("prog").textContent=`Sentence ${rep+1} of ${cur.reps} - press Enter after each sentence`;
+}
+
+$("box").addEventListener("keydown",e=>{
+  if(!running) return;
+  if(e.key==="Enter"){e.preventDefault();submitRep();return;}
+  if(["Backspace","Delete","Tab"].includes(e.key)||e.key.startsWith("Arrow")||e.ctrlKey||e.metaKey||e.altKey){e.preventDefault();return;}
+  let k=null;
+  if(e.key==="Shift") k="shift"; else if(e.key.length===1) k=e.key.toLowerCase();
+  if(!k) return;
+  if(k!=="shift"){
+    const bad=(cur.rule==="left"&&RIGHT.has(k))||(cur.rule==="right"&&LEFT.has(k));
+    if(bad){e.preventDefault();viol++;$("warn").textContent="Wrong hand! Use only your "+cur.rule+" hand.";return;}
+  }
+  if(e.repeat) return;
+  let t=performance.now()-shiftTotal;
+  if(newRep && keys.length){
+    const gap=t-keys[keys.length-1].t_up;
+    if(gap>300){shiftTotal+=gap-300;t=performance.now()-shiftTotal;}
+  }
+  newRep=false;
+  $("warn").textContent="";
+  down[e.code]={k:k,t:t};
+});
+$("box").addEventListener("keyup",e=>{
+  const d=down[e.code]; if(!d) return;
+  delete down[e.code];
+  keys.push({key:d.k,t_down:+d.t.toFixed(1),t_up:+(performance.now()-shiftTotal).toFixed(1)});
+});
+
+function submitRep(){
+  const target=cur.sentences[rep%cur.sentences.length];
+  if($("box").value.trim().length<0.6*target.length){$("warn").textContent="Type the whole sentence first, then press Enter.";return;}
+  rep++;$("box").value="";newRep=true;
+  if(rep>=cur.reps) finish(); else showSentence();
+}
+async function finish(){
+  running=false;$("box").disabled=true;$("prog").textContent="Saving and scoring...";
+  const r=await fetch("/api/session",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({exercise:cur.id,keys:keys,violations:viol})});
+  const j=await r.json();
+  if(!j.ok){$("prog").textContent="";$("warn").textContent=j.error;return;}
+  $("prog").textContent="Saved.";
+  $("sentence").textContent="Done. Press Start for another session.";
+  showResult(j.history,j.latest_id);
+  drawAll(j.history);
+}
+function showResult(h,id){
+  const box=$("result");box.style.display="block";
+  const p=h.points.find(x=>x.id===id);
+  if(p.kind==="baseline"){
+    box.innerHTML="<h2>Starting reference saved</h2><div>This first session is your reference (50). Record your next session later, at a different time, and you will see your progress against it.</div>";
+    return;
+  }
+  if(p.index===null){box.innerHTML="<h2>Saved</h2><div>The session was saved but could not be scored.</div>";return;}
+  const prov=p.provisional?`<div class="muted">Provisional: fewer than 3 earlier sessions, so treat this as a rough estimate.</div>`:"";
+  box.innerHTML=`<h2>Result</h2><div id="big">${p.index}</div>
+    <span class="badge" style="background:${COL[p.status]}">${p.status.toUpperCase()}</span>
+    <div class="muted">50 = your starting reference, higher = better. Normal range: 50 +/- ${h.band}</div>
+    ${p.delta_prev!==null?`<div>Change since previous session: <b>${p.delta_prev>0?"+":""}${p.delta_prev}</b> points</div>`:""}
+    ${prov}
+    <ul>${p.reasons.map(r=>"<li>"+r+"</li>").join("")}</ul>
+    ${p.violations?`<div class="muted">Wrong-hand key presses blocked: ${p.violations}</div>`:""}`;
+}
+
+async function loadHistory(){
+  const h=await (await fetch("/api/history/"+cur.id)).json();
+  drawAll(h);
+}
+function drawAll(h){
+  $("bcount").textContent=`Sessions recorded: ${h.count}. Session 1 is your starting reference (50). Each new session is compared with the earlier ones (the first 5 form the reference).`;
+  plot("graph",h.points.filter(p=>p.index!==null),h.band,"ex","index");
+  $("tbl").innerHTML="<tr><th>#</th><th>Time</th><th>Index</th><th>Status</th><th>Change</th><th>Main reason</th><th></th></tr>"+
+    h.points.slice().reverse().map(p=>`<tr><td>${p.n}</td><td>${p.ts}</td>
+    <td>${p.index===null?"-":p.index}</td><td>${p.status||"-"}${p.provisional?" (provisional)":""}</td>
+    <td>${p.delta_prev===null?"-":(p.delta_prev>0?"+":"")+p.delta_prev}</td><td>${p.reasons[0]||""}</td>
+    <td><button onclick="del(${p.id})">x</button></td></tr>`).join("");
+  loadOverall();
+}
+async function del(id){
+  if(!confirm("Delete this session?")) return;
+  await fetch("/api/session/"+id,{method:"DELETE"});
+  loadHistory();
+}
+async function resetEx(){
+  if(!confirm("Delete ALL sessions of this exercise and start again?")) return;
+  await fetch("/api/reset/"+cur.id,{method:"POST"});
+  $("result").style.display="none";
+  loadHistory();
+}
+async function loadOverall(){
+  const o=await (await fetch("/api/overall")).json();
+  $("ovtext").textContent=o.overall_now===null?"No scored sessions yet (record at least 2 sessions of an exercise).":"Overall now (average of the latest score of each exercise): "+o.overall_now;
+  plot("graph2",o.points,null,"all","smooth");
+}
+
+function plot(id,pts,band,mode,lineKey){
+  const c=$(id),g=c.getContext("2d"),W=c.width,H=c.height,L=56,B=40,T=20,R=20;
+  g.clearRect(0,0,W,H);
+  const y=v=>T+(H-T-B)*(1-v/100);
+  const x=i=>L+(W-L-R)*(pts.length<=1?0.5:i/(pts.length-1));
+  if(band){
+    const hi=Math.min(100,50+band),lo=Math.max(0,50-band);
+    g.fillStyle="rgba(56,189,248,0.15)";g.fillRect(L,y(hi),W-L-R,y(lo)-y(hi));
+    g.fillStyle="#7dd3fc";g.font="13px Segoe UI";
+    g.fillText("normal variation (50 +/- "+band+")",L+8,y(hi)+16);
+  }
+  g.font="13px Segoe UI";g.lineWidth=1;
+  for(const v of [0,25,50,75,100]){
+    g.strokeStyle="#475569";g.beginPath();g.setLineDash(v===50?[6,4]:[2,4]);
+    g.moveTo(L,y(v));g.lineTo(W-R,y(v));g.stroke();
+    g.fillStyle="#94a3b8";g.fillText(v,20,y(v)+4);
+  }
+  g.setLineDash([]);
+  g.fillStyle="#94a3b8";
+  g.fillText("Motor index (higher = better)",L,14);
+  g.fillText(mode==="ex"?"Session number":"Scored test number (all exercises)",W/2-70,H-8);
+  if(!pts.length){g.fillText("No scored sessions yet",L+30,H/2);return;}
+  g.strokeStyle="#e2e8f0";g.lineWidth=2.5;g.beginPath();
+  pts.forEach((p,i)=>{const v=p[lineKey];if(i) g.lineTo(x(i),y(v)); else g.moveTo(x(i),y(v));});
+  g.stroke();
+  pts.forEach((p,i)=>{
+    const col=mode==="ex"?(COL[p.status]||"#94a3b8"):(EXCOL[p.exercise]||"#94a3b8");
+    g.beginPath();g.arc(x(i),y(p.index),9,0,7);
+    if(mode==="ex"&&p.provisional){g.lineWidth=3;g.strokeStyle=col;g.fillStyle="#0f172a";g.fill();g.stroke();}
+    else{g.fillStyle=col;g.fill();}
+    if(mode==="all"&&p.status==="declined"){g.lineWidth=3;g.strokeStyle="#ef4444";g.stroke();}
+    g.fillStyle="#e2e8f0";g.fillText(p.index,x(i)-10,y(p.index)-14);
+    g.fillStyle="#94a3b8";g.fillText(mode==="ex"?p.n:(i+1),x(i)-4,H-24);
+  });
+}
+init();
+</script>
+</body>
+</html>
