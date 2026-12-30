@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CalibrationCard } from "./CalibrationCard";
 import Chart from "chart.js/auto";
 import { ArrowLeft } from "lucide-react";
 import {
@@ -567,6 +568,8 @@ export function PreservedMouseModule({
           </div>
         </div>
       </section>
+
+      <CalibrationCard patientId={patientId} />
 
       {/* Main Studio Grid */}
       <section className="studio-grid">

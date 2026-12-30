@@ -1,6 +1,7 @@
 "use client";
 
 import Chart from "chart.js/auto";
+import { PredictiveAnalyticsPanel } from "./PredictiveAnalyticsPanel";
 import { Download, FileText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CombinedSessionEntry } from "@/lib/api/clinicService";
@@ -245,6 +246,8 @@ export function CombinedAnalyticsView({
       </section>
 
       <div className="alert alert-info">{data.combined.calculation_note}</div>
+
+      <PredictiveAnalyticsPanel data={data} />
 
       {/* Combined Chart */}
       <div className="card">
