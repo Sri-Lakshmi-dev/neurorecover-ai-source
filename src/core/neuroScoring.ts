@@ -1,13 +1,13 @@
-import { KeyEvent } from "./ksFeatures";
+import type { KeyEvent } from "./ksFeatures";
 import { clip, mean, median, stdSample } from "./math";
 import {
-  MouseEventRecord,
+  type MouseEventRecord,
   SPIRAL_REF,
   TARGETS,
   mouseFeatures,
 } from "./msFeatures";
 
-/** Exact port of neurorecover-main (1)/src/fusion/index.py `SIGN`. */
+/** Feature polarity (+1 = higher indicates worse control, -1 = higher indicates better control). */
 export const NEURO_SIGN: Record<string, number> = {
   ms_time_to_target_mean: +1,
   ms_time_to_target_cv: +1,
@@ -29,7 +29,6 @@ export const NEURO_SIGN: Record<string, number> = {
   ms_asym_x: +1,
 };
 
-/** Exact port of neurorecover-main (1)/src/fusion/index.py `DOMAINS`. */
 export const NEURO_DOMAINS: Record<string, string[]> = {
   mouse_smooth: [
     "ms_nj_mean",
@@ -57,31 +56,31 @@ export const NEURO_DOMAINS: Record<string, string[]> = {
   ],
 };
 
+/** Motor-impairment weighting: smoothness and accuracy dominate over raw speed/dwell. */
 export const DEFAULT_DOMAIN_WEIGHTS: Record<string, number> = {
-  mouse_smooth: 1.0,
-  mouse_accuracy: 1.0,
-  mouse_other: 1.0,
+  mouse_smooth: 1.5,
+  mouse_accuracy: 1.5,
+  mouse_other: 0.5,
 };
 
-/** Exact port of neurorecover-main (1)/pipeline/run_pipeline.py `FEATURE_LABELS`. */
 export const MOUSE_FEATURE_LABELS: Record<string, string> = {
-  ms_time_to_target_mean: "Target acquisition speed",
+  ms_time_to_target_mean: "Target acquisition time",
   ms_time_to_target_cv: "Target timing consistency",
   ms_path_eff_mean: "Cursor path straightness",
-  ms_nj_mean: "Movement smoothness (normalized jerk)",
+  ms_nj_mean: "Movement smoothness (dimensionless jerk)",
   ms_nj_cv: "Movement smoothness consistency",
-  ms_overshoot_mean: "Target overshoot control",
+  ms_overshoot_mean: "Target overshoot & re-entry control",
   ms_submove_mean: "Corrective submovements",
   ms_endpoint_err_mean: "Click endpoint precision",
-  ms_click_dwell_mean: "Mouse click hold duration",
+  ms_click_dwell_mean: "Pointer click hold duration",
   ms_click_dwell_cv: "Click duration consistency",
   ms_pause_mean: "Mid-movement hesitation pauses",
-  ms_vel_mean: "Peak movement velocity",
+  ms_vel_mean: "Mean movement speed",
   ms_vel_cv: "Movement velocity consistency",
   ms_spiral_dev_mean: "Spiral tracing accuracy",
   ms_spiral_dev_cv: "Spiral tracing steadiness",
   ms_spiral_nj: "Spiral trace smoothness",
-  ms_spiral_tremor: "4–12 Hz physiological tremor",
+  ms_spiral_tremor: "3-12 Hz cursor oscillation proxy",
   ms_asym_x: "Directional speed asymmetry",
 };
 
@@ -97,7 +96,7 @@ export interface NeuroSessionInput {
   hand?: HandSide | string;
   keys?: KeyEvent[];
   mouse?: MouseEventRecord[];
-  /** Optional precomputed mouse features to avoid re-running Welch/DFT on unchanged rows. */
+  /** Optional precomputed mouse features to avoid re-running spectral extraction on unchanged rows. */
   mouse_features?: Record<string, number>;
   db_id?: string;
 }
@@ -147,7 +146,6 @@ export interface NeuroSummary {
   latest_user?: string;
   user_ids?: string[];
   users?: Record<string, UserMouseReport>;
-  // Backward-compatible flat fields for single-user summaries
   user_id?: string;
   session_id?: string;
   mri?: number;
@@ -159,12 +157,18 @@ export interface NeuroSummary {
   history?: { session_id: string; mri: number; received_at?: string }[];
 }
 
+function robustStd(vals: number[]): number {
+  if (vals.length <= 1) return 0.0;
+  const med = median(vals);
+  const mad = median(vals.map((v) => Math.abs(v - med)));
+  return mad > 1e-9 ? 1.4826 * mad : stdSample(vals);
+}
+
 export function normalizeHand(rawHand?: string | null): HandSide {
   const h = String(rawHand ?? "right").trim().toLowerCase();
   return h === "left" ? "left" : "right";
 }
 
-/** Extract mouse features (reusing cached map when present). */
 export function extractNeuroSessionFeatures(session: NeuroSessionInput): {
   features: Record<string, number>;
 } {
@@ -184,7 +188,6 @@ export function extractNeuroSessionFeatures(session: NeuroSessionInput): {
   return { features: clean };
 }
 
-/** Exact port of neurorecover-main (1)/pipeline/run_pipeline.py `compute_pop_std`. */
 export function computeMousePopStd(
   featureRows: Record<string, number>[]
 ): Record<string, number> {
@@ -201,9 +204,9 @@ export function computeMousePopStd(
       .map((r) => r[col])
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
     if (vals.length > 1) {
-      popStd[col] = stdSample(vals);
+      popStd[col] = robustStd(vals);
     } else if (vals.length === 1) {
-      popStd[col] = Math.max(Math.abs(vals[0]) * 0.15, 1e-4);
+      popStd[col] = Math.max(Math.abs(vals[0] ?? 0) * 0.15, 1e-4);
     } else {
       popStd[col] = 1e-4;
     }
@@ -211,11 +214,10 @@ export function computeMousePopStd(
   return popStd;
 }
 
-/** Exact port of neurorecover-main (1)/pipeline/run_pipeline.py `build_hand_baseline`. */
 export function buildHandBaseline(
   handFeatureRows: Record<string, number>[]
 ): NeuroBaselineMap {
-  // Session 1 acts as immediate baseline; locks to 5-session median once 5 sessions exist
+  // Session 1 acts as immediate baseline; locks to 5-session median/MAD once 5 sessions exist
   const calib =
     handFeatureRows.length >= 5
       ? handFeatureRows.slice(0, 5)
@@ -236,13 +238,12 @@ export function buildHandBaseline(
     if (vals.length === 0) continue;
     baseline[col] = {
       mean: median(vals),
-      std: vals.length > 1 ? stdSample(vals) : 0.0,
+      std: vals.length > 1 ? robustStd(vals) : 0.0,
     };
   }
   return baseline;
 }
 
-/** Exact port of neurorecover-main (1)/src/fusion/index.py `compute_index`. */
 export function computeIndex(
   features: Record<string, number>,
   baseline: NeuroBaselineMap,
@@ -252,20 +253,23 @@ export function computeIndex(
   const zs: Record<string, number> = {};
   for (const [j, rawX] of Object.entries(features)) {
     if (!(j in baseline) || !(j in NEURO_SIGN)) continue;
+    const baseEntry = baseline[j];
+    const sign = NEURO_SIGN[j];
+    if (!baseEntry || sign === undefined) continue;
     let x = rawX;
-    let bMean = baseline[j].mean;
-    const bStd = baseline[j].std ?? 0.0;
+    let bMean = baseEntry.mean;
+    const bStd = baseEntry.std ?? 0.0;
     if (ABS_FEATURES.has(j)) {
       x = Math.abs(x);
       bMean = Math.abs(bMean);
     }
     const s = Math.max(bStd, 0.5 * (popStd[j] ?? 0.0), 1e-9);
-    zs[j] = clip((NEURO_SIGN[j] * (x - bMean)) / s, -4, 4);
+    zs[j] = clip((sign * (x - bMean)) / s, -4, 4);
   }
 
   const domainScores: Record<string, number> = {};
   for (const [d, feats] of Object.entries(NEURO_DOMAINS)) {
-    const vals = feats.filter((f) => f in zs).map((f) => zs[f]);
+    const vals = feats.filter((f) => f in zs).map((f) => zs[f] ?? 0);
     if (vals.length) {
       domainScores[d] = mean(vals);
     }
@@ -275,7 +279,7 @@ export function computeIndex(
   const totalW = active.reduce((acc, [, w]) => acc + w, 0);
   const z =
     totalW > 0
-      ? active.reduce((acc, [d, w]) => acc + (w / totalW) * domainScores[d], 0)
+      ? active.reduce((acc, [d, w]) => acc + (w / totalW) * (domainScores[d] ?? 0), 0)
       : 0.0;
 
   const top = Object.entries(zs)
@@ -297,7 +301,6 @@ export function computeIndex(
   };
 }
 
-/** Exact port of neurorecover-main (1)/src/fusion/trend.py `day_change`. */
 export function dayChange(mriHistory: number[], calibMri: number[]) {
   if (mriHistory.length === 0) {
     return {
@@ -307,10 +310,10 @@ export function dayChange(mriHistory: number[], calibMri: number[]) {
       threshold: null,
     };
   }
-  const current = mriHistory[mriHistory.length - 1];
+  const current = mriHistory[mriHistory.length - 1] ?? 50;
   const previous = mriHistory.slice(0, -1).slice(-3);
-  const b = previous.length ? mean(previous) : current;
-  const sem = Math.max(calibMri.length > 1 ? stdSample(calibMri) : 0.0, 2.0);
+  const b = previous.length ? median(previous) : current;
+  const sem = Math.max(calibMri.length > 1 ? robustStd(calibMri) : 0.0, 2.0);
   const threshold = 1.96 * Math.sqrt(2.0) * sem;
   const delta = current - b;
   const status =
@@ -322,7 +325,6 @@ export function dayChange(mriHistory: number[], calibMri: number[]) {
   return { status, current, baseline: b, delta, threshold };
 }
 
-/** Exact port of neurorecover-main (1)/src/fusion/trend.py `trend_slope`. */
 export function trendSlope(mriHistory: number[], days: number[]) {
   if (mriHistory.length !== days.length || mriHistory.length < 2) {
     return {
@@ -338,9 +340,11 @@ export function trendSlope(mriHistory: number[], days: number[]) {
   const y: number[] = [];
   const d: number[] = [];
   for (let i = 0; i < days.length; i++) {
-    if (days[i] >= cutoff) {
-      y.push(mriHistory[i]);
-      d.push(days[i]);
+    const di = days[i];
+    const yi = mriHistory[i];
+    if (di !== undefined && yi !== undefined && di >= cutoff) {
+      y.push(yi);
+      d.push(di);
     }
   }
   if (y.length < 2) {
@@ -359,14 +363,14 @@ export function trendSlope(mriHistory: number[], days: number[]) {
   const denom = x.reduce((acc, v) => acc + v * v, 0);
   const slope =
     denom > 0
-      ? x.reduce((acc, xi, i) => acc + xi * (y[i] - yMean), 0) / denom
+      ? x.reduce((acc, xi, i) => acc + xi * ((y[i] ?? yMean) - yMean), 0) / denom
       : 0.0;
   const slopeWeek = slope * 7.0;
   const n = y.length;
   let margin = 0.0;
   if (n > 2 && denom > 0) {
     const residSum = y.reduce(
-      (acc, yi, i) => acc + (yi - (yMean + slope * x[i])) ** 2,
+      (acc, yi, i) => acc + (yi - (yMean + slope * (x[i] ?? 0))) ** 2,
       0
     );
     const se = Math.sqrt(residSum / (n - 2) / denom);
@@ -377,7 +381,7 @@ export function trendSlope(mriHistory: number[], days: number[]) {
   const label = lo > 0 ? "improving" : hi < 0 ? "declining" : "stable";
 
   const ewma: number[] = [];
-  let v = y[0];
+  let v = y[0] ?? 50;
   for (const val of y) {
     v = 0.3 * val + 0.7 * v;
     ewma.push(v);
@@ -391,7 +395,6 @@ export function trendSlope(mriHistory: number[], days: number[]) {
   };
 }
 
-/** Exact port of neurorecover-main (1)/pipeline/run_pipeline.py `score_hand_group`. */
 export function scoreHandGroup(
   handSessions: {
     session_id: string;
@@ -421,7 +424,7 @@ export function scoreHandGroup(
 
   const calibCount = Math.min(sorted.length, 5);
   const calibMri = mriList.slice(0, calibCount);
-  const t0 = sorted[0].timestampMs;
+  const t0 = sorted[0]?.timestampMs ?? 0;
   const days = sorted.map((r) => (r.timestampMs - t0) / 86400000.0);
 
   const dc =
@@ -434,13 +437,14 @@ export function scoreHandGroup(
       : { label: "calibrating", slope_per_week: 0.0 };
 
   const history: HandHistoryItem[] = sorted.map((r, i) => {
-    const prevMri = i > 0 ? mriList[i - 1] : mriList[i];
-    const deltaPrev = Math.round((mriList[i] - prevMri) * 10) / 10;
+    const curMri = mriList[i] ?? 50;
+    const prevMri = i > 0 ? (mriList[i - 1] ?? curMri) : curMri;
+    const deltaPrev = Math.round((curMri - prevMri) * 10) / 10;
     return {
       session_id: String(r.session_id),
       db_id: r.db_id,
       hand: r.hand,
-      mri: mriList[i],
+      mri: curMri,
       delta_prev: deltaPrev,
       received_at: r.received_at,
     };
@@ -461,12 +465,13 @@ export function scoreHandGroup(
   }
 
   const latest = sorted[sorted.length - 1];
+  const latestHistory = history[history.length - 1];
   return {
     ready: true,
-    session_id: String(latest.session_id),
-    hand: latest.hand,
-    mri: mriList[mriList.length - 1],
-    delta_prev: history[history.length - 1].delta_prev,
+    session_id: String(latest?.session_id ?? ""),
+    hand: latest?.hand ?? "right",
+    mri: mriList[mriList.length - 1] ?? 50,
+    delta_prev: latestHistory?.delta_prev ?? 0,
     day_status: dc.status,
     trend_label: ts.label,
     slope_per_week: Math.round(ts.slope_per_week * 100) / 100,
@@ -478,10 +483,6 @@ export function scoreHandGroup(
   };
 }
 
-/**
- * Exact port of neurorecover-main (1)/pipeline/run_pipeline.py `main`
- * producing independent per-user and per-hand reports (`left_mri`, `right_mri`, `hand_gap`).
- */
 export function runNeuroPipeline(
   sessions: NeuroSessionInput[],
   targetUserId?: string
@@ -550,7 +551,7 @@ export function runNeuroPipeline(
   const latestUser =
     targetUserId && users[targetUserId]
       ? targetUserId
-      : sortedByTime[sortedByTime.length - 1].user_id;
+      : (sortedByTime[sortedByTime.length - 1]?.user_id ?? "u1");
 
   const activeUserReport = users[latestUser];
   const preferredHand: HandReport | undefined =
